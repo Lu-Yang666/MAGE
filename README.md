@@ -15,6 +15,18 @@
 
 Large language model (LLM) agents often struggle to adapt in changing environments or against unfamiliar opponents. **MAGE** is a meta-reinforcement learning framework that trains agents to gather information in early episodes and use their interaction histories and reflections to make better strategic decisions in later play. MAGE uses a differential meta-reward to optimize improvement across episodes and combines training against diverse opponents with agent-specific advantage normalization.
 
+## Framework and Evaluation
+
+<p align="center">
+  <img src="assets/overview.png" width="820" alt="MAGE framework showing opponent sampling, successive episodes, self-reflection, contextual memory, and policy updates">
+  <br><em>Overview of multi-episode training in MAGE.</em>
+</p>
+
+<p align="center">
+  <img src="assets/mage-results-radar.png" width="760" alt="Radar charts comparing MAGE with baselines on in-domain and out-of-domain single-agent and multi-agent tasks">
+  <br><em>In-domain and out-of-domain evaluation across single-agent and multi-agent tasks.</em>
+</p>
+
 ## Quick Start
 
 Use Python 3.11 on a CUDA machine. From the repository root, install the training dependencies and create starter batches.
