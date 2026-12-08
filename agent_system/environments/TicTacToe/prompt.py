@@ -20,11 +20,11 @@ The rows and columns are indexed from 1 to {board_size}.
 - At any later state, valid actions are ONLY those positions that are still empty (.).
 - A player WINS if they place THREE of their own marks consecutively in a straight line.
 - A straight line can be:
-  1. A full ROW  
+  1. A full ROW
      Example: (2,1), (2,2), (2,3)
-  2. A full COLUMN  
+  2. A full COLUMN
      Example: (1,3), (2,3), (3,3)
-  3. A DIAGONAL  
+  3. A DIAGONAL
      Examples:
      - Main diagonal: (1,1), (2,2), (3,3)
      - Anti-diagonal: (1,3), (2,2), (3,1)
@@ -71,11 +71,11 @@ The rows and columns are indexed from 1 to {board_size}.
 - At ANY LATER state, valid actions are ONLY those positions that are still empty (.).
 - A player WINS if they place THREE of their own marks consecutively in a straight line.
 - A straight line can be:
-  1. A full ROW  
+  1. A full ROW
      Example: (2,1), (2,2), (2,3)
-  2. A full COLUMN  
+  2. A full COLUMN
      Example: (1,3), (2,3), (3,3)
-  3. A DIAGONAL  
+  3. A DIAGONAL
      Examples:
      - Main diagonal: (1,1), (2,2), (3,3)
      - Anti-diagonal: (1,3), (2,2), (3,1)
@@ -83,7 +83,7 @@ The rows and columns are indexed from 1 to {board_size}.
   - All cells are filled AND neither player has achieved a winning line
 - The game continues as long as:
   - No player has won AND there exists at least one empty cell (.)
- 
+
 # Your Goal
 Your goal is to place your mark to win the game or prevent the opponent from winning.
 You play as {player_symbol} and your opponent plays as {opponent_symbol}.
@@ -122,11 +122,11 @@ The rows and columns are indexed from 1 to {board_size}.
 - At ANY LATER state, valid actions are ONLY those positions that are still empty (.).
 - A player WINS if they place THREE of their own marks consecutively in a straight line.
 - A straight line can be:
-  1. A full ROW  
+  1. A full ROW
      Example: (2,1), (2,2), (2,3)
-  2. A full COLUMN  
+  2. A full COLUMN
      Example: (1,3), (2,3), (3,3)
-  3. A DIAGONAL  
+  3. A DIAGONAL
      Examples:
      - Main diagonal: (1,1), (2,2), (3,3)
      - Anti-diagonal: (1,3), (2,2), (3,1)
@@ -134,7 +134,7 @@ The rows and columns are indexed from 1 to {board_size}.
   - All cells are filled AND neither player has achieved a winning line
 - The game continues as long as:
   - No player has won AND there exists at least one empty cell (.)
- 
+
 # Your Goal
 Your goal is to place your mark to win the game or prevent the opponent from winning.
 You play as {player_symbol} and your opponent plays as {opponent_symbol}.
@@ -195,7 +195,7 @@ On trial #{traj_idx}, the task is successfully completed. Your reflection is:
 {reflection}
 """
 
-def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outcomes=None):
+def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outcomes=None, remove_reflection=False):
     """
     Build the concatenated past trajectories + reflections text.
     - traj_idx: number of past trials to include (int)
@@ -209,6 +209,10 @@ def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outc
     past_outcomes = past_outcomes or []
     memories = []
     for _idx in range(traj_idx):
+        if isinstance(reflection, dict):
+            reflection_text = reflection.get(_idx, "")
+        else:
+            reflection_text = reflection[_idx] if _idx < len(reflection) else ""
         # determine outcome for this past trial
         outcome = False
         if _idx < len(past_outcomes):
@@ -220,7 +224,7 @@ def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outc
                 memory = PAST_TRAJECTORY_AND_REFLECTION_TEMPLATE_WON.format(
                     traj_idx=_idx + 1,
                     past_trajectory=past_traj[_idx],
-                    reflection=reflection[_idx]
+                    reflection=reflection_text
                 )
             elif reflection_type == 'history_only':
                 memory = HISTORY_ONLY_TEMPLATE_WON.format(
@@ -228,10 +232,15 @@ def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outc
                     past_trajectory=past_traj[_idx],
                 )
             elif reflection_type == 'reflection_only':
-                memory = REFLECTION_ONLY_TEMPLATE_WON.format(
-                    traj_idx=_idx + 1,
-                    reflection=reflection[_idx]
-                )
+                print("use reflection_only type!")
+                if remove_reflection:
+                    print("remove reflection text!")
+                    memory = ""
+                else:
+                    memory = REFLECTION_ONLY_TEMPLATE_WON.format(
+                        traj_idx=_idx + 1,
+                        reflection=reflection_text
+                    )
             else:
                 raise ValueError(f"Unknown reflection_type: {reflection_type}")
         else:
@@ -240,7 +249,7 @@ def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outc
                 memory = PAST_TRAJECTORY_AND_REFLECTION_TEMPLATE_LOST.format(
                     traj_idx=_idx + 1,
                     past_trajectory=past_traj[_idx],
-                    reflection=reflection[_idx]
+                    reflection=reflection_text
                 )
             elif reflection_type == 'history_only':
                 memory = HISTORY_ONLY_TEMPLATE_LOST.format(
@@ -248,17 +257,21 @@ def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outc
                     past_trajectory=past_traj[_idx],
                 )
             elif reflection_type == 'reflection_only':
-                memory = REFLECTION_ONLY_TEMPLATE_LOST.format(
-                    traj_idx=_idx + 1,
-                    reflection=reflection[_idx]
-                )
+                if remove_reflection:
+                    print("remove reflection text!")
+                    memory = ""
+                else:
+                    memory = REFLECTION_ONLY_TEMPLATE_LOST.format(
+                        traj_idx=_idx + 1,
+                        reflection=reflection_text
+                    )
             else:
                 raise ValueError(f"Unknown reflection_type: {reflection_type}")
         memories.append(memory)
     return ''.join(memories)
 
 # ===============================
-# Templates for current trajectory
+# Templates for current trajectory (unchanged)
 # ===============================
 CURR_TRAJ_AT_TRAJ1 = """
 You have already taken the following moves:
@@ -304,7 +317,8 @@ def get_tictactoe_prompt(board_size: int,
                          reflection: list = None,
                          reflection_type: str = 'reflection_only',
                          past_outcomes: list = None,
-                         reflect_success: bool = False):
+                         reflect_success: bool = False,
+                         remove_reflection: bool = False):
     """
     New parameters:
       - past_outcomes: optional list of booleans for past trials (True=success/won)
@@ -318,8 +332,9 @@ def get_tictactoe_prompt(board_size: int,
 
     if phase == 'play':
         # include past trajectories + reflections using past_outcomes
+        # print(f"remove reflection: {remove_reflection}")
         past_trajectories_reflections = parse_reflection(
-            traj_idx, past_traj, reflection, reflection_type, past_outcomes=past_outcomes
+            traj_idx, past_traj, reflection, reflection_type, past_outcomes=past_outcomes, remove_reflection=remove_reflection
         )
         current_trajectory = parse_current_trajectory(turn_idx, traj_idx, curr_traj)
         prompt = TICTACTOE_PLAY_PROMPT.format(
@@ -344,4 +359,5 @@ def get_tictactoe_prompt(board_size: int,
             init_observation=init_observation,
             current_trajectory=current_trajectory
         )
+
     return prompt.strip()

@@ -1,79 +1,45 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-# Displays information on how to use script
-helpFunction()
-{
-  echo "Usage: $0 [-d small|all]"
-  echo -e "\t-d small|all - Specify whether to download entire dataset (all) or just 1000 (small)"
-  exit 1 # Exit script after printing help
-}
-
-# Get values of command line flags
-while getopts d: flag
-do
-  case "${flag}" in
-    d) data=${OPTARG};;
-  esac
-done
-
-if [ -z "$data" ]; then
-  echo "[ERROR]: Missing -d flag"
-  helpFunction
+if [[ $# != 2 || $1 != -d || ( $2 != small && $2 != all ) ]]; then
+    echo "Usage: bash setup.sh -d small|all" >&2
+    exit 2
 fi
 
-# # Install Python Dependencies
-# pip install -r requirements.txt;
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+mkdir -p data
+catalog_url=https://huggingface.co/datasets/YWZBrandon/webshop-data/resolve/ce990fff5aee388db2706f07820c578ab68e0453
 
-# conda install mkl
-# conda install -c conda-forge faiss-cpu
+download() {
+    local target="data/$1"
+    if [[ ! -s $target ]]; then
+        curl -fsSL --retry 2 "$catalog_url/$1" -o "$target.part"
+        mv -- "$target.part" "$target"
+    fi
+}
 
-# # Install Environment Dependencies via `conda`
-# # conda install -c pytorch faiss-cpu;
-# conda install -c conda-forge openjdk=11;
+if [[ $2 == small ]]; then
+    download items_shuffle_1000.json
+    download items_ins_v2_1000.json
+    resources=search_engine/resources_1k
+    index=search_engine/indexes_1k
+else
+    download items_shuffle.json
+    download items_ins_v2.json
+    resources=search_engine/resources
+    index=search_engine/indexes
+fi
+download items_human_ins.json
 
-# # Download dataset into `data` folder via `gdown` command
-# mkdir -p data;
-# cd data;
-# if [ "$data" == "small" ]; then
-#   gdown https://drive.google.com/uc?id=1EgHdxQ_YxqIQlvvq5iKlCrkEKR6-j0Ib; # items_shuffle_1000 - product scraped info
-#   gdown https://drive.google.com/uc?id=1IduG0xl544V_A_jv3tHXC0kyFi7PnyBu; # items_ins_v2_1000 - product attributes
-# elif [ "$data" == "all" ]; then
-#   gdown https://drive.google.com/uc?id=1EgHdxQ_YxqIQlvvq5iKlCrkEKR6-j0Ib; # items_shuffle_1000 - product scraped info
-#   gdown https://drive.google.com/uc?id=1IduG0xl544V_A_jv3tHXC0kyFi7PnyBu; # items_ins_v2_1000 - product attributes
-#   gdown https://drive.google.com/uc?id=1A2whVgOO0euk5O13n2iYDM0bQRkkRduB; # items_shuffle
-#   gdown https://drive.google.com/uc?id=1s2j6NgHljiZzQNL3veZaAiyW_qDEgBNi; # items_ins_v2
-# else
-#   echo "[ERROR]: argument for `-d` flag not recognized"
-#   helpFunction
-# fi
-# gdown https://drive.google.com/uc?id=14Kb5SPBk_jfdLZ_CDBNitW98QLDlKR5O # items_human_ins
-# cd ..
-
-# Download spaCy large NLP model
-# python -m spacy download en_core_web_lg
-# python -m spacy download en_core_web_sm
-
-# Build search engine index
-cd search_engine
-mkdir -p resources resources_100 resources_1k resources_100k
-python convert_product_file_format.py # convert items.json => required doc format
-mkdir -p indexes
-./run_indexing.sh
-cd ..
-
-# Create logging folder + samples of log data
-# get_human_trajs () {
-#   PYCMD=$(cat <<EOF
-# import gdown
-# url="https://drive.google.com/drive/u/1/folders/16H7LZe2otq4qGnKw_Ic1dkt-o3U9Zsto"
-# gdown.download_folder(url, quiet=True, remaining_ok=True)
-# EOF
-#   )
-#   python -c "$PYCMD"
-# }
-# mkdir -p user_session_logs/
-# cd user_session_logs/
-# echo "Downloading 50 example human trajectories..."
-# get_human_trajs
-# echo "Downloading example trajectories complete"
-# cd ..
+if [[ ! -d $index ]]; then
+    python search_engine/convert_product_file_format.py "$2" "$resources"
+    index_tmp=$(mktemp -d "$index.XXXXXX")
+    trap 'rm -rf -- "$index_tmp"' EXIT
+    python -m pyserini.index.lucene \
+        --collection JsonCollection \
+        --input "$resources" \
+        --index "$index_tmp" \
+        --generator DefaultLuceneDocumentGenerator \
+        --threads 1 --storePositions --storeDocvectors --storeRaw
+    mv -T -- "$index_tmp" "$index"
+fi

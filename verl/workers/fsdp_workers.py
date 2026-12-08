@@ -191,6 +191,8 @@ class ActorRolloutRefWorker(Worker):
         from verl.utils.torch_dtypes import PrecisionType
 
         assert role in ["actor", "ref"]
+        lora_frozen_bf16 = (role == "actor" and self._is_lora and
+                           self.config.model.get("lora_frozen_bf16", False))
 
         log_gpu_memory_usage(f"Before init {role} from HF AutoModel", logger=logger)
         local_path = model_path
@@ -202,7 +204,7 @@ class ActorRolloutRefWorker(Worker):
 
         torch_dtype = fsdp_config.get("model_dtype", None)
         if torch_dtype is None:
-            torch_dtype = torch.float32 if self._is_actor else torch.bfloat16
+            torch_dtype = torch.float32 if self._is_actor and not lora_frozen_bf16 else torch.bfloat16
         else:
             torch_dtype = PrecisionType.to_dtype(torch_dtype)
 
@@ -226,7 +228,9 @@ class ActorRolloutRefWorker(Worker):
             print(f"Model config after override: {actor_model_config}")
 
         # NOTE(fix me): tie_word_embedding causes meta_tensor init to hang
-        init_context = get_init_weight_context_manager(use_meta_tensor=not actor_model_config.tie_word_embeddings, mesh=self.device_mesh)
+        init_context = get_init_weight_context_manager(
+            use_meta_tensor=not actor_model_config.tie_word_embeddings and not lora_frozen_bf16,
+            mesh=self.device_mesh)
 
         with init_context(), warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -272,6 +276,14 @@ class ActorRolloutRefWorker(Worker):
                     'bias': "none"
                 }
                 actor_module = get_peft_model(actor_module, LoraConfig(**lora_config))
+                if lora_frozen_bf16:
+                    # Optimizer parameters stay FP32; the frozen checkpoint is
+                    # replicated in its original BF16 dtype on each GPU. FSDP
+                    # shards only trainable adapters, avoiding full base-weight
+                    # gradients and repeated FP32->BF16 casts during HF decode.
+                    for parameter in actor_module.parameters():
+                        if parameter.requires_grad:
+                            parameter.data = parameter.data.float()
         torch.distributed.barrier()
 
         if self.rank == 0:
@@ -306,14 +318,26 @@ class ActorRolloutRefWorker(Worker):
         # TODO: add transformer policy
         # We force reference policy to use CPUOffload to save memory.
         # We force turn off CPUOffload for actor because it causes incorrect results when using grad accumulation
-        cpu_offload = None if role == "actor" else CPUOffload(offload_params=True)
+        # CPU parameter offload overwrites accumulated gradients between
+        # microbatches, including trainable LoRA parameters. Keep actor params
+        # on GPU; reference workers can still offload their frozen parameters.
+        cpu_offload = CPUOffload(offload_params=True) if role != "actor" else None
         fsdp_strategy = self.config.actor.strategy
+        if lora_frozen_bf16 and fsdp_strategy != "fsdp":
+            raise ValueError("lora_frozen_bf16 requires the fsdp strategy.")
         if fsdp_strategy == "fsdp":
+            ignored_states = None
+            if lora_frozen_bf16:
+                actor_module = actor_module.to(get_torch_device().current_device())
+                ignored_states = [p for p in actor_module.parameters() if not p.requires_grad]
             actor_module_fsdp = FSDP(
                 actor_module,
                 cpu_offload=cpu_offload,
                 param_init_fn=init_fn,
-                use_orig_params=False,
+                # LoRA leaves frozen base weights alongside trainable adapters;
+                # FSDP requires original parameters to preserve mixed requires_grad.
+                use_orig_params=self._is_lora,
+                ignored_states=ignored_states,
                 auto_wrap_policy=auto_wrap_policy,
                 device_id=get_torch_device().current_device(),
                 sharding_strategy=sharding_strategy,  # zero3
@@ -498,6 +522,15 @@ class ActorRolloutRefWorker(Worker):
     @register(dispatch_mode=Dispatch.ONE_TO_ALL)
     def init_model(self):
         from verl.workers.actor import DataParallelPPOActor
+
+        initialization_seed = self.config.model.get("initialization_seed", None)
+        if initialization_seed is not None:
+            import random
+            import numpy as np
+            random.seed(int(initialization_seed))
+            np.random.seed(int(initialization_seed))
+            torch.manual_seed(int(initialization_seed))
+            get_torch_device().manual_seed_all(int(initialization_seed))
 
         # This is used to import external_lib into the huggingface systems
         import_external_libs(self.config.model.get("external_lib", None))

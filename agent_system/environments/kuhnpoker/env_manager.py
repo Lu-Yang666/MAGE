@@ -10,14 +10,17 @@ from .prompt import get_kuhn_poker_prompt
 from ..base import EnvironmentManagerBase
 from .envs import build_kuhnpoker_fixed_opponent_envs
 
+
 def to_numpy(x):
     if isinstance(x, np.ndarray):
         return x
     return np.array(x)
 
+
 class KuhnPokerEnvironmentManagerFixedOpponent(EnvironmentManagerBase):
     """
     EnvironmentManager for Kuhn Poker with FIXED opponent strategy.
+
     - Agent acts only in play phase
     - Opponent move happens inside env.step()
     - Reflection phase does NOT step env
@@ -57,6 +60,7 @@ class KuhnPokerEnvironmentManagerFixedOpponent(EnvironmentManagerBase):
     def reset(self):
         obs, infos = self.envs.reset()
         self.init_states = obs
+        self.opponent_infos = infos
 
         for mem in self.memories:
             mem.reset(self.num_processes)
@@ -65,10 +69,12 @@ class KuhnPokerEnvironmentManagerFixedOpponent(EnvironmentManagerBase):
         self.curr_turn_idx = 0
         self.curr_traj_idx = 0
 
+        anchor = self._opponent_anchors(obs, self.opponent_infos)
+
         observations = {
             "text": self.build_text_obs(phase="play"),
             "image": None,
-            "anchor": [o + info["opponent"] for o, info in zip(obs, infos)],
+            "anchor": anchor,
         }
         # print("reset anchor: ", observations["anchor"])
         return observations, infos
@@ -76,15 +82,16 @@ class KuhnPokerEnvironmentManagerFixedOpponent(EnvironmentManagerBase):
     def restart(self):
         obs, infos = self.envs.restart()
 
-        if self.do_reflection:
-            self.curr_traj_idx += 1
+        self.curr_traj_idx += 1
 
         self.curr_turn_idx = 0
+
+        anchor = self._opponent_anchors(obs, self.opponent_infos)
 
         observations = {
             "text": self.build_text_obs(phase="play"),
             "image": None,
-            "anchor": [o + info["opponent"] for o, info in zip(obs, infos)],
+            "anchor": anchor,
         }
         # print("restart anchor: ", observations["anchor"])
         return observations, infos
@@ -98,12 +105,15 @@ class KuhnPokerEnvironmentManagerFixedOpponent(EnvironmentManagerBase):
             text = self.build_text_obs(phase="reflect", obs_key="full_obs")
         else:
             text = self.build_text_obs(phase="reflect")
+
+        anchor = self._opponent_anchors(["reflection"] * self.num_processes, self.opponent_infos)
+
         observations = {
             "text": text,
             "image": None,
-            "anchor": ["reflection" + self.envs.opponent_list[i] for i in range(self.num_processes)],
+            "anchor": anchor,
         }
-        print("reflection start anchor: ", observations["anchor"])
+        # print("reflection start anchor: ", observations["anchor"])
         infos = [{"is_action_valid": True, "won": False}
                  for _ in range(self.num_processes)]
 
@@ -115,27 +125,34 @@ class KuhnPokerEnvironmentManagerFixedOpponent(EnvironmentManagerBase):
 
     def step(self, text_actions: List[str], phase: str = "play"):
         assert phase in ["play", "reflect"]
+
         # ---------- Reflect ----------
         if phase == "reflect":
             reflections, valids = self.projection_f(
                 text_actions, phase="reflect"
             )
+
             for i, r in enumerate(reflections):
                 self.reflections[i][self.curr_traj_idx] = r
+
             rewards = np.array(valids, dtype=np.float32)
             dones = np.array([False] * self.num_processes)
+
             infos = [
                 {"is_action_valid": to_numpy(valids[i]), "won": False, "action": "reflection"}
                 for i in range(self.num_processes)
             ]
-            next_obs = {"text": "", "image": None, "anchor": ["reflection" + self.envs.opponent_list[i] for i in range(self.num_processes)]}
-            print("reflection step anchor: ", next_obs["anchor"])
+            anchor = self._opponent_anchors(["reflection"] * self.num_processes, self.opponent_infos)
+
+            next_obs = {"text": [""] * self.num_processes, "image": None, "anchor": anchor}
+            # print("reflection step anchor: ", next_obs["anchor"])
             return next_obs, rewards, dones, infos
 
         # ---------- Play ----------
         thoughts, actions, valids = self.projection_f(
             text_actions, phase="play"
         )
+
         # env.step executes:
         # agent move -> opponent fixed move -> terminal check
         next_obs, rewards, dones, infos = self.envs.step(actions)
@@ -146,6 +163,7 @@ class KuhnPokerEnvironmentManagerFixedOpponent(EnvironmentManagerBase):
         for i in range(self.num_processes):
             if "is_action_valid" in infos[i] and infos[i]["is_action_valid"] is not None:
                 valids[i] = infos[i]["is_action_valid"]
+
             if not valids[i]:
                 actions[i] = str(actions[i]) + ", but it is invalid"
             else:
@@ -158,14 +176,18 @@ class KuhnPokerEnvironmentManagerFixedOpponent(EnvironmentManagerBase):
             "action": actions,
             "reward": rewards,
             "dones": dones,
-            "full_obs": [info.get("full_obs", next_obs) for info in infos],
+            "full_obs": [info.get("full_obs", obs) for obs, info in zip(next_obs, infos)],
             "won": [info.get("won", False) for info in infos],
         })
+
         self.curr_turn_idx += 1
+
+        anchor = self._opponent_anchors(next_obs, self.opponent_infos)
+
         observations = {
             "text": self.build_text_obs(phase="play"),
             "image": None,
-            "anchor": [o + info["opponent"] for o, info in zip(next_obs, infos)],
+            "anchor": anchor,
         }
         # print("play step anchor: ", observations["anchor"])
 
@@ -182,8 +204,14 @@ class KuhnPokerEnvironmentManagerFixedOpponent(EnvironmentManagerBase):
 
     def build_text_obs(self, phase: str = "play", obs_key = "text_obs"):
         post_obs = []
+
         obs_length = 2 if phase == "play" else 7
         history_length = 7
+        if self.config.get("use_amem", False):
+            history_length = 5
+        if self.config.get("use_memento", False):
+            history_length = 3
+
         if self.curr_turn_idx == 0:
             curr_trajs = [""] * self.num_processes
         else:
@@ -215,17 +243,24 @@ class KuhnPokerEnvironmentManagerFixedOpponent(EnvironmentManagerBase):
 
         return post_obs
 
+
 def make_envs(config):
     """
     Create Kuhn Poker environments with FIXED opponent strategy.
     (No self-play, no opponent policy pool)
     """
 
+    # =========================
+    # 1. rollout group size
+    # =========================
     if not isinstance(config.env.rollout.n, int):
         raise ValueError("config.env.rollout.n must be int")
 
     group_n = config.env.rollout.n if config.env.rollout.n > 0 else 1
 
+    # =========================
+    # 2. env kwargs (fixed opponent)
+    # =========================
     env_kwargs = OmegaConf.to_container(
         config.env.kuhnpoker,
         resolve=True
@@ -236,7 +271,12 @@ def make_envs(config):
     )
     val_env_kwargs['opponent_policy'] = config.env.kuhnpoker.get('val_opponent_policy', None)
     val_env_kwargs['play_mode'] = config.env.kuhnpoker.get('val_play_mode', config.env.kuhnpoker.play_mode)
+    val_env_kwargs['seed_mcts'] = config.env.kuhnpoker.get('seed_mcts', False) or config.get('trainer', {}).get(
+        'fixed_validation_seed', False)
 
+    # =========================
+    # 3. build train envs
+    # =========================
     train_envs = build_kuhnpoker_fixed_opponent_envs(
         seed=config.env.seed,
         env_num=config.data.train_batch_size,
@@ -245,6 +285,9 @@ def make_envs(config):
         env_kwargs=env_kwargs,
     )
 
+    # =========================
+    # 4. build val envs
+    # =========================
     print("=================val envs===============")
     val_envs = build_kuhnpoker_fixed_opponent_envs(
         seed=config.env.seed + 1000,
@@ -254,15 +297,25 @@ def make_envs(config):
         env_kwargs=val_env_kwargs,
     )
 
+    # =========================
+    # 5. MetaRL params
+    # =========================
     num_attempts = config.env.get("num_attempts", 1)
     do_reflection = config.env.get("do_reflection", True)
 
     val_num_attempts = config.env.get("val_num_attempts", num_attempts)
     val_do_reflection = config.env.get("val_do_reflection", do_reflection)
 
+    # =========================
+    # 6. projection function
+    # =========================
     projection_f = partial(
         kuhn_poker_projection,
     )
+
+    # =========================
+    # 7. wrap with EnvironmentManager
+    # =========================
     envs = KuhnPokerEnvironmentManagerFixedOpponent(
         train_envs,
         projection_f,
@@ -279,7 +332,5 @@ def make_envs(config):
         config,
         is_train=False,
     )
+
     return envs, val_envs
-
-
-

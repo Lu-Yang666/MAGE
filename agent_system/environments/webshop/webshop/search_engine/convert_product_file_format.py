@@ -1,47 +1,44 @@
-import sys
-import json
-from tqdm import tqdm
-sys.path.insert(0, '../')
+"""Convert a WebShop catalog into Lucene documents."""
 
-from web_agent_site.utils import DEFAULT_FILE_PATH, DEFAULT_ATTR_PATH
+import argparse
+import json
+import sys
+from pathlib import Path
+
+WEBSHOP_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(WEBSHOP_DIR))
+
 from web_agent_site.engine.engine import load_products
 
-all_products, *_ = load_products(filepath=DEFAULT_FILE_PATH, attrpath=DEFAULT_ATTR_PATH)
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("catalog", choices=("small", "all"))
+    parser.add_argument("output_dir", type=Path)
+    args = parser.parse_args()
+
+    suffix = "_1000" if args.catalog == "small" else ""
+    data_dir = WEBSHOP_DIR / "data"
+    products, *_ = load_products(
+        filepath=data_dir / f"items_shuffle{suffix}.json",
+        attrpath=data_dir / f"items_ins_v2{suffix}.json",
+        human_goals=False,
+    )
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    with (args.output_dir / "documents.jsonl").open("w", encoding="utf-8") as out:
+        for product in products:
+            options = ", and ".join(
+                f"{name}: {', '.join(values)}" for name, values in product["options"].items()
+            )
+            contents = " ".join([
+                product["Title"],
+                product["Description"],
+                next(iter(product["BulletPoints"]), ""),
+                options,
+            ]).lower()
+            out.write(json.dumps({"id": product["asin"], "contents": contents, "product": product}) + "\n")
 
 
-docs = []
-for p in tqdm(all_products, total=len(all_products)):
-    option_texts = []
-    options = p.get('options', {})
-    for option_name, option_contents in options.items():
-        option_contents_text = ', '.join(option_contents)
-        option_texts.append(f'{option_name}: {option_contents_text}')
-    option_text = ', and '.join(option_texts)
-
-    doc = dict()
-    doc['id'] = p['asin']
-    doc['contents'] = ' '.join([
-        p['Title'],
-        p['Description'],
-        p['BulletPoints'][0],
-        option_text,
-    ]).lower()
-    doc['product'] = p
-    docs.append(doc)
-
-
-with open('./resources_100/documents.jsonl', 'w+') as f:
-    for doc in docs[:100]:
-        f.write(json.dumps(doc) + '\n')
-
-with open('./resources/documents.jsonl', 'w+') as f:
-    for doc in docs:
-        f.write(json.dumps(doc) + '\n')
-
-with open('./resources_1k/documents.jsonl', 'w+') as f:
-    for doc in docs[:1000]:
-        f.write(json.dumps(doc) + '\n')
-
-with open('./resources_100k/documents.jsonl', 'w+') as f:
-    for doc in docs[:100000]:
-        f.write(json.dumps(doc) + '\n')
+if __name__ == "__main__":
+    main()

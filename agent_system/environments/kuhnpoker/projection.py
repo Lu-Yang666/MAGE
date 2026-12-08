@@ -5,9 +5,11 @@ from typing import List, Tuple
 def kuhn_poker_projection(actions: List[str], phase: str = 'play'):
     """
     Parse agent output for Kuhn Poker.
+
     Args:
         actions: list of agent output strings
         phase: 'play' or 'reflect'
+
     Returns:
         If phase=='play':
             plans: list of extracted plans (optional, can be empty)
@@ -18,11 +20,14 @@ def kuhn_poker_projection(actions: List[str], phase: str = 'play'):
             valids: list of 0/1 flags
     """
     actions = copy.deepcopy(actions)
+
     if phase == 'play':
         valids = [0] * len(actions)
         plans = [''] * len(actions)
+
         for i, text in enumerate(actions):
             original_text = text
+
             # Try to extract <action>...</action>
             start_idx = text.find("<action>")
             end_idx = text.find("</action>")
@@ -50,12 +55,13 @@ def kuhn_poker_projection(actions: List[str], phase: str = 'play'):
                 plans[i] = ''
             else:
                 plans[i] = original_text[plan_start + len("<plan>"): plan_end].strip()
+
         return plans, actions, valids
 
     else:  # reflect phase
         valids = [0] * len(actions)
         reflections = [''] * len(actions)
-       
+
         for i, text in enumerate(actions):
             start_tag = "<remark>"
             end_tag = "</remark>"

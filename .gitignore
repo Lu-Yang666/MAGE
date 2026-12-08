@@ -1,0 +1,30 @@
+# Python and local configuration
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.env
+.env.*
+
+# Local runs and downloads
+/data/
+/docs/INTEGRATION.md
+/experiments/
+/local_runs/
+/models/
+/rebuttal/
+outputs/
+results/
+runs/
+rollouts/
+checkpoints/
+logs/
+wandb/
+*.log
+*.jsonl
+*.parquet
+*.ckpt
+*.pt
+*.pth
+*.safetensors
+agent_system/environments/kuhnpoker/cfr.pkl.gz

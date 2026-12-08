@@ -21,11 +21,14 @@ class EpisodeRewardManager:
     """The reward manager.
     """
 
-    def __init__(self, tokenizer, num_examine, normalize_by_length=False, overlong_buffer_cfg=None) -> None:
+    def __init__(self, tokenizer, num_examine, normalize_by_length=False, overlong_buffer_cfg=None, reward_source="episode_rewards") -> None:
+        if reward_source not in {"episode_rewards", "step_returns"}:
+            raise ValueError(f"Unknown GRPO reward source: {reward_source}")
         self.tokenizer = tokenizer
         self.num_examine = num_examine  # the number of batches of decoded responses to print to the console
         self.normalize_by_length = normalize_by_length
         self.overlong_buffer_cfg = overlong_buffer_cfg
+        self.reward_source = reward_source
 
     def __call__(self, data: DataProto, return_dict=False):
         """We will expand this function gradually based on the available datasets"""
@@ -70,13 +73,14 @@ class EpisodeRewardManager:
                 image_grid_thw = multi_modal_inputs['image_grid_thw']
 
 
-            episode_rewards = data_item.non_tensor_batch['episode_rewards']
+            if self.reward_source == "step_returns":
+                score = data_item.batch["step_returns"].item()
+            else:
+                score = data_item.non_tensor_batch["episode_rewards"]
             episode_lengths = data_item.non_tensor_batch['episode_lengths']
 
             if self.normalize_by_length:
-                score = episode_rewards / episode_lengths
-            else:
-                score = episode_rewards
+                score /= episode_lengths
 
             # add soft overlong penalty
             if self.overlong_buffer_cfg and self.overlong_buffer_cfg.enable:

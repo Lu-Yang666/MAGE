@@ -17,10 +17,13 @@ Note that we don't combine the main with ray_trainer as ray_trainer is used by o
 
 
 import os
+import random
 
 
 import hydra
+import numpy as np
 import ray
+import torch
 
 
 from verl.trainer.ppo.ray_trainer import RayPPOTrainer
@@ -44,6 +47,7 @@ def run_ppo(config) -> None:
         ray.init(
             runtime_env={"env_vars": {"TOKENIZERS_PARALLELISM": "true", "NCCL_DEBUG": "WARN", "VLLM_LOGGING_LEVEL": "WARN", "VLLM_ALLOW_RUNTIME_LORA_UPDATING": "true"}},
             num_cpus=config.ray_init.num_cpus,
+            object_store_memory=config.ray_init.get("object_store_memory"),
         )
 
 
@@ -68,6 +72,10 @@ class TaskRunner:
 
         pprint(OmegaConf.to_container(config, resolve=True))  # resolve=True will eval symbol values
         OmegaConf.resolve(config)
+        seed = config.get("seed", config.env.seed)
+        random.seed(seed)
+        np.random.seed(seed)
+        torch.manual_seed(seed)
 
 
         # download the checkpoint from hdfs
@@ -76,8 +84,6 @@ class TaskRunner:
 
         if 'sokoban' in config.env.env_name.lower():
             from agent_system.environments.sokoban import make_envs
-        elif 'minesweeper' in config.env.env_name.lower():
-            from agent_system.environments.minesweeper import make_envs
         elif 'alfworld' in config.env.env_name.lower():
             from agent_system.environments.alfworld.env_manager import make_envs
         elif 'webshop' in config.env.env_name.lower():
@@ -177,19 +183,9 @@ class TaskRunner:
             mapping[Role.RefPolicy] = global_pool_id
 
 
-        reward_manager_name = config.reward_model.get("reward_manager", "episode")
-        if reward_manager_name == 'episode':
-            from agent_system.reward_manager.episode import EpisodeRewardManager
-            reward_manager_cls = EpisodeRewardManager
-        else:
-            raise NotImplementedError
-
-
-        reward_fn = reward_manager_cls(tokenizer=tokenizer, num_examine=0, normalize_by_length=False)
-
-
-        # Note that we always use function-based RM for validation
-        val_reward_fn = reward_manager_cls(tokenizer=tokenizer, num_examine=1, normalize_by_length=False)
+        reward_kwargs = config.reward_model.get("reward_kwargs", {})
+        reward_fn = load_reward_manager(config, tokenizer, num_examine=0, **reward_kwargs)
+        val_reward_fn = load_reward_manager(config, tokenizer, num_examine=1, is_validation=True, **reward_kwargs)
 
 
         resource_pool_manager = ResourcePoolManager(resource_pool_spec=resource_pool_spec, mapping=mapping)

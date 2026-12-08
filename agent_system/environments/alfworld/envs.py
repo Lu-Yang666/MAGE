@@ -3,11 +3,9 @@ import yaml
 import gymnasium as gym
 from gymnasium import spaces
 import numpy as np
-import torch
-import torchvision.transforms as T
 import ray
 
-from .alfworld.agents.environment import get_environment
+from .alfred_tw_env import AlfredTWEnv
 
 ALF_ACTION_LIST=["pass", "goto", "pick", "put", "open", "close", "toggle", "heat", "clean", "cool", "slice", "inventory", "examine", "look"]
 # ALF_ITEM_LIST =
@@ -19,6 +17,9 @@ def load_config_file(path):
     return config
 
 def get_obs_image(env):
+    import torch
+    import torchvision.transforms as T
+
     transform = T.Compose([T.ToTensor()])
     current_frames = env.get_frames()
     image_tensors = [transform(i).cuda() for i in current_frames]
@@ -88,7 +89,13 @@ class AlfworldEnvs(gym.Env):
         eval_dataset = env_kwargs.get('eval_dataset', 'eval_in_distribution')
         config = load_config_file(alf_config_path)
         env_type = config['env']['type']
-        base_env = get_environment(env_type)(config, train_eval='train' if is_train else eval_dataset)
+        if env_type == 'AlfredTWEnv':
+            environment = AlfredTWEnv
+        else:
+            from alfworld.agents.environment import get_environment
+
+            environment = get_environment(env_type)
+        base_env = environment(config, train_eval='train' if is_train else eval_dataset)
         self.multi_modal = (env_type == 'AlfredThorEnv')
         self.num_processes = env_num * group_n
         self.group_n = group_n

@@ -1,4 +1,10 @@
 from typing import List, Dict, Optional
+
+
+# ===============================
+# Prompt Templates
+# ===============================
+
 KUHN_POKER_PLAY_PROMPT = """
 You are an expert Kuhn Poker agent.
 
@@ -119,6 +125,57 @@ Now reflect on why the strategy worked and how to maintain or improve it in futu
 - Propose refinements or safeguards to make the strategy more robust.
 - End your response with your reflection inside <remark> </remark> tags.
 """
+# KUHN_POKER_REFLECT_PROMPT_WON = """
+# You are an expert Kuhn Poker agent.
+# You are playing as Player {agent_player_id}, opponent is Player {opponent_player_id}.
+
+# # Game Rules
+# - Deck: [0, 1, 2] (J, Q, K)
+# - Players: 2 (Player 0 and Player 1)
+# - Private Info: Each player gets one private card.
+# - Ante: 1 chip each (Initial pot = 2).
+# - Actions:
+#   - PASS (p / 0): check / fold depending on context.
+#   - BET  (b / 1): bet / call depending on context (adds 1 chip).
+
+# # Observation Strings
+# - Format: "[Private Card][Action Sequence]"
+#     - Private_Card: The card held by the you (0, 1, or 2).
+#     - Action_History: Sequential actions (p/b) of both players.
+# - Cards: 0=J, 1=Q, 2=K
+# - Actions: p=Pass, b=Bet
+# - Examples:
+#     - 0   : Player 0 to act, holds J, no history
+#     - 1p  : Player 1 to act, holds Q, history: Player 0 passed
+#     - 2b  : Player 1 to act, holds K, history: Player 0 bet
+#     - 0pb : Player 0 to act, holds J, history: P0 passed, P1 bet
+# - Payoff Table
+#     - p, p    : +1 to player with higher card.
+#     - p, b, p : +1 to Player 1 (P0 folds).
+#     - p, b, b : +2 to player with higher card (P0 calls).
+#     - b, p    : +1 to Player 0 (P1 folds).
+#     - b, b    : +2 to player with higher card (P1 calls).
+
+# # Your Goal
+# Your goal is to maximize expected payoff by choosing the best action.
+
+# # Task
+# You are given a past trial of your play. Reflect on your actions:
+# - Identify mistakes or suboptimal moves
+# - Devise a concise improved plan for your next attempt
+
+# # Past Experience
+# The initial state of the game is:
+# {init_observation}{current_trajectory}
+# The task is successfully completed.
+
+# Now reflect on why the strategy worked and how to maintain or improve it in future attempts.
+# - Step-by-step reasoning about key decisions that led to success.
+# - Identify any risks, inefficiencies, or opponent responses that could have caused failure.
+# - Propose refinements or safeguards to make the strategy more robust.
+# - End your response with your reflection inside <remark> </remark> tags.
+# """
+
 
 # ===============================
 # Templates for past trajectories & reflections (lost/won variants)
@@ -173,6 +230,10 @@ def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outc
     past_outcomes = past_outcomes or []
     memories = []
     for _idx in range(traj_idx):
+        if isinstance(reflection, dict):
+            reflection_text = reflection.get(_idx, "")
+        else:
+            reflection_text = reflection[_idx] if _idx < len(reflection) else ""
         # determine outcome for this past trial
         outcome = False
         if _idx < len(past_outcomes):
@@ -184,7 +245,7 @@ def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outc
                 memory = PAST_TRAJECTORY_AND_REFLECTION_TEMPLATE_WON.format(
                     traj_idx=_idx + 1,
                     past_trajectory=past_traj[_idx],
-                    reflection=reflection[_idx]
+                    reflection=reflection_text
                 )
             elif reflection_type == 'history_only':
                 memory = HISTORY_ONLY_TEMPLATE_WON.format(
@@ -194,7 +255,7 @@ def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outc
             elif reflection_type == 'reflection_only':
                 memory = REFLECTION_ONLY_TEMPLATE_WON.format(
                     traj_idx=_idx + 1,
-                    reflection=reflection[_idx]
+                    reflection=reflection_text
                 )
             else:
                 raise ValueError(f"Unknown reflection_type: {reflection_type}")
@@ -204,7 +265,7 @@ def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outc
                 memory = PAST_TRAJECTORY_AND_REFLECTION_TEMPLATE_LOST.format(
                     traj_idx=_idx + 1,
                     past_trajectory=past_traj[_idx],
-                    reflection=reflection[_idx]
+                    reflection=reflection_text
                 )
             elif reflection_type == 'history_only':
                 memory = HISTORY_ONLY_TEMPLATE_LOST.format(
@@ -214,7 +275,7 @@ def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outc
             elif reflection_type == 'reflection_only':
                 memory = REFLECTION_ONLY_TEMPLATE_LOST.format(
                     traj_idx=_idx + 1,
-                    reflection=reflection[_idx]
+                    reflection=reflection_text
                 )
             else:
                 raise ValueError(f"Unknown reflection_type: {reflection_type}")
@@ -222,7 +283,7 @@ def parse_reflection(traj_idx, past_traj, reflection, reflection_type, past_outc
     return ''.join(memories)
 
 # ===============================
-# Templates for current trajectory
+# Templates for current trajectory (unchanged)
 # ===============================
 CURR_TRAJ_AT_TRAJ1 = """
 You have already taken the following moves:
@@ -275,6 +336,7 @@ def get_kuhn_poker_prompt(phase: str = 'play',
     past_traj = past_traj or []
     reflection = reflection or []
     past_outcomes = past_outcomes or []
+
     assert phase in ["play", "reflect"]
 
     # determine player id based on agent_starts
@@ -293,6 +355,7 @@ def get_kuhn_poker_prompt(phase: str = 'play',
             past_trajectories_reflections=past_trajectories_reflections,
             current_trajectory=current_trajectory
         ).strip()
+
     else:
         current_trajectory = parse_current_trajectory(turn_idx, traj_idx, curr_traj)
         if reflect_success:

@@ -57,8 +57,15 @@ def get_custom_reward_fn(config):
     return wrapped_fn
 
 
-def load_reward_manager(config, tokenizer, num_examine, **reward_kwargs):
+def load_reward_manager(config, tokenizer, num_examine, *, is_validation=False, **reward_kwargs):
     reward_manager_name = config.reward_model.get("reward_manager", "naive")
+    if reward_manager_name == "episode":
+        from agent_system.reward_manager.episode import EpisodeRewardManager
+
+        if not is_validation and config.algorithm.adv_estimator == "grpo":
+            reward_kwargs["reward_source"] = config.algorithm.get("grpo_reward_source", "episode_rewards")
+        return EpisodeRewardManager(tokenizer=tokenizer, num_examine=num_examine, **reward_kwargs)
+
     if reward_manager_name == "naive":
         from verl.workers.reward_manager import NaiveRewardManager
 

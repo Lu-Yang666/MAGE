@@ -1,5 +1,6 @@
 from typing import List, Dict, Any
 
+
 class SimpleMemoryKuhnPoker:
     def __init__(self, num_processes=0):
         self._data = [[] for _ in range(num_processes)]
@@ -21,6 +22,7 @@ class SimpleMemoryKuhnPoker:
         if self.keys is None:
             self.keys = list(record.keys())
         assert self.keys == list(record.keys()), "Keys in record do not match memory keys"
+
         for env_idx in range(self.num_processes):
             self._data[env_idx].append({k: record[k][env_idx] for k in self.keys})
 
@@ -32,6 +34,7 @@ class SimpleMemoryKuhnPoker:
         obs_length: int = 2,
     ):
         memory_contexts, valid_lengths = [], []
+
         for env_idx in range(self.num_processes):
             recent = self._data[env_idx][-history_length:]
             valid_len = len(recent)
@@ -42,10 +45,12 @@ class SimpleMemoryKuhnPoker:
                 step_num = start_idx + j + 1
                 act = rec[action_key]
                 obs = rec[obs_key]
+
                 if len(recent) - j > obs_length:
                     lines.append(f"Step {step_num} - Action: {act}")
                 else:
                     lines.append(f"Step {step_num} - Action: {act}\nObservation:\n{obs}")
+
                 if 'dones' in rec.keys() and rec['dones']:
                     valid_len = step_num
                     break

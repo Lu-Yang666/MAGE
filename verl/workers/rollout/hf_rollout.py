@@ -41,14 +41,37 @@ class HFRollout(BaseRollout):
         super().__init__()
         self.config = config
         self.module = module
+        self._validation_seeded = False
+        self._seed_sampling()
+
+    def _seed_sampling(self, validate=False):
+        seed = self.config.get("seed")
+        if validate:
+            seed = self.config.get("val_kwargs", {}).get("seed", seed)
+        if seed is not None:
+            rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
+            # Ray workers have independent RNGs; seeding the driver does not
+            # seed model sampling in these processes.
+            torch.manual_seed(int(seed) + rank)
+            get_torch_device().manual_seed_all(int(seed) + rank)
 
     def generate_sequences(self, prompts: DataProto) -> DataProto:
+        # Checkpoint loading restores the training RNG after this object's
+        # constructor. Apply the requested evaluation seed at the first real
+        # validation rollout, once per worker, preserving RNG across turns.
+        if prompts.meta_info.get("validate", False) and not self._validation_seeded:
+            self._seed_sampling(validate=True)
+            self._validation_seeded = True
         batch_size = prompts.batch.batch_size[0]
         num_chunks = max(batch_size // self.config.get("micro_batch_size", batch_size), 1)
         batch_prompts = prompts.chunk(chunks=num_chunks)
         output = [self._generate_minibatch(p) for p in batch_prompts]
         output = DataProto.concat(output)
         return output
+
+    # Multi-turn MAGE uses the same HF generator one environment turn at a time.
+    def generate_sequences_agent(self, prompts: DataProto, **kwargs) -> DataProto:
+        return self.generate_sequences(prompts)
 
     @torch.no_grad()
     def _generate_minibatch(self, prompts: DataProto) -> DataProto:
@@ -100,6 +123,15 @@ class HFRollout(BaseRollout):
         eos_token_id = prompts.meta_info["eos_token_id"]
         pad_token_id = prompts.meta_info["pad_token_id"]
 
+        # The collector pads every observation to max_prompt_length. Avoid
+        # reserving KV entries for padding shared by the entire minibatch;
+        # restore that padding below to preserve the trainer's tensor layout.
+        left_padding = 0
+        if self.config.get("trim_shared_padding", False):
+            nonempty_columns = attention_mask.bool().any(dim=0).nonzero()
+            if nonempty_columns.numel():
+                left_padding = nonempty_columns[0].item()
+
         self.module.eval()
         param_ctx = contextlib.nullcontext()
 
@@ -108,9 +140,11 @@ class HFRollout(BaseRollout):
             param_ctx = FSDP.summon_full_params(self.module, writeback=False, recurse=False)
         with param_ctx, torch.autocast(device_type="cuda", dtype=torch.bfloat16):
             output = self.module.generate(
-                input_ids=idx,
-                attention_mask=attention_mask,
-                position_ids=position_ids,
+                input_ids=idx[:, left_padding:],
+                attention_mask=attention_mask[:, left_padding:],
+                # GenerationMixin derives positions from the growing attention
+                # mask. Passing the prompt's fixed position_ids reuses its last
+                # position for every cached token in Qwen3/Transformers 4.51.
                 do_sample=do_sample,
                 max_new_tokens=response_length,
                 eos_token_id=eos_token_id,
@@ -123,6 +157,9 @@ class HFRollout(BaseRollout):
 
         # TODO: filter out the seq with no answers like ds-chat
         seq = output.sequences
+        if left_padding:
+            seq = torch.cat((idx[:, :left_padding].repeat_interleave(
+                kwargs.get("num_return_sequences", 1), dim=0), seq), dim=1)
         generated_batch_size = seq.size(0)  # bs * num_return_sequences
 
         # huggingface generate will stop generating when all the batch reaches [EOS].

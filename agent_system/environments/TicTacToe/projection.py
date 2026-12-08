@@ -5,10 +5,12 @@ from typing import List, Tuple
 def tictactoe_projection(actions: List[str], board_size: int = 3, phase: str = 'play'):
     """
     Parse agent output for Tic-Tac-Toe.
+
     Args:
         actions: list of agent output strings
         board_size: 3 for normal Tic-Tac-Toe
         phase: 'play' or 'reflect'
+
     Returns:
         If phase=='play':
             plans: list of extracted plans (optional, can be empty)
@@ -19,11 +21,14 @@ def tictactoe_projection(actions: List[str], board_size: int = 3, phase: str = '
             valids: list of 0/1 flags
     """
     actions = copy.deepcopy(actions)
+
     if phase == 'play':
         valids = [0] * len(actions)
         plans = [''] * len(actions)
+
         for i, text in enumerate(actions):
             original_text = text
+
             # try extract <action>...</action>
             start_idx = text.find("<action>")
             end_idx = text.find("</action>")
@@ -42,6 +47,7 @@ def tictactoe_projection(actions: List[str], board_size: int = 3, phase: str = '
                 else:
                     actions[i] = (-1, -1)
                     valids[i] = 0
+
             # optional: extract <plan>...</plan>
             plan_start = original_text.rfind("<plan>")
             plan_end = original_text.rfind("</plan>")
@@ -49,6 +55,7 @@ def tictactoe_projection(actions: List[str], board_size: int = 3, phase: str = '
                 plans[i] = ''
             else:
                 plans[i] = original_text[plan_start + len("<plan>"): plan_end].strip()
+
         return plans, actions, valids
 
     else:  # reflect phase
@@ -64,4 +71,5 @@ def tictactoe_projection(actions: List[str], board_size: int = 3, phase: str = '
             else:
                 reflections[i] = text[start_idx + len(start_tag): end_idx].strip()[:2000]  # max 2000 chars
                 valids[i] = 1
+
         return reflections, valids

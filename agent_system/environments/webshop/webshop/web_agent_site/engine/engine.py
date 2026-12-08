@@ -8,9 +8,7 @@ from collections import defaultdict
 from ast import literal_eval
 from decimal import Decimal
 
-import cleantext
 from tqdm import tqdm
-from rank_bm25 import BM25Okapi
 from flask import render_template_string
 from rich import print
 from pyserini.search.lucene import LuceneSearcher
@@ -247,8 +245,6 @@ def load_products(filepath, attrpath, num_products=None, human_goals=True):
             human_attributes = json.load(f)
     with open(attrpath) as f:
         attributes = json.load(f)
-    with open(HUMAN_ATTR_PATH) as f:
-        human_attributes = json.load(f)
     print('Attributes loaded.')
 
     asins = set()

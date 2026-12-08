@@ -760,6 +760,9 @@ class RayPPOTrainer:
         reward_tensor_lst = []
         data_source_lst = []
         success_rate_dict = {}
+        state_action_counts = defaultdict(int)
+        if self.config.trainer.get("fixed_validation_seed", False) and hasattr(self.val_envs.envs, "rng"):
+            self.val_envs.envs.rng.seed(self.config.env.seed + 1000)
 
         # Lists to collect samples for the table
         sample_inputs = []
@@ -836,6 +839,8 @@ class RayPPOTrainer:
 
             reward_tensor_lst.append(reward_tensor)
             data_source_lst.append(test_batch.non_tensor_batch.get('data_source', ['unknown'] * reward_tensor.shape[0]))
+            for pair, count in test_batch.meta_info.get("state_action_counter", {}).items():
+                state_action_counts[pair] += count
 
             # success rate
             for k in test_batch.non_tensor_batch.keys():
@@ -868,6 +873,8 @@ class RayPPOTrainer:
 
         for k, v in success_rate.items():
             metric_dict[f'val/{k}'] = v
+        for pair, count in state_action_counts.items():
+            metric_dict[f"sa_counter/{pair}"] = count
 
         print(metric_dict)
         return metric_dict
@@ -1160,11 +1167,6 @@ class RayPPOTrainer:
                         batch.batch['step_rewards'] = step_rewards_tensor
                     
                     batch = adjust_batch(self.config, batch)
-
-                    if self.config.algorithm.adv_estimator in [AdvantageEstimator.GRPO,
-                                                               AdvantageEstimator.GAE,
-                                                               AdvantageEstimator.RLOO]:
-                        batch.non_tensor_batch['episode_rewards'] == batch.batch['step_returns'].numpy()
 
                     batch.batch["response_mask"] = compute_response_mask(batch)
                     # balance the number of valid tokens on each dp rank.
